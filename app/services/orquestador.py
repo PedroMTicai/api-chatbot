@@ -27,7 +27,50 @@ def leer_argumentos(texto):
     return {}
 
 
-# TODO: definir_tool() -> dict con la definicion de la tool, sacando "parameters" de PrestamoEntrada
-# TODO: ejecutar_tool(nombre, argumentos_json) -> dict con "ok" True/False
-#       (tool desconocida, JSON roto, datos invalidos o campos inventados -> ok False con el error)
-# TODO: responder(mensajes, llm) -> ChatSalida, con el bucle LLM -> tool -> LLM (maximo MAX_VUELTAS)
+def definir_tool():
+    return {
+        "type": "function",
+        "function": {
+            "name": NOMBRE_TOOL,
+            "description": "Calcula la probabilidad de impago de una solicitud de préstamo y la decisión.",
+            "parameters": PrestamoEntrada.model_json_schema(),
+        },
+    }
+
+
+def ejecutar_tool(nombre, argumentos_json):
+    if nombre != NOMBRE_TOOL:
+        return {"ok": False, "error": f"Herramienta desconocida: {nombre}"}
+    argumentos = leer_argumentos(argumentos_json)
+    if not argumentos:
+        return {"ok": False, "error": "Argumentos vacíos o JSON no válido"}
+    try:
+        entrada = PrestamoEntrada(**argumentos)
+    except ValidationError as error:
+        detalles = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors()]
+        return {"ok": False, "error": "; ".join(detalles)}
+    return {"ok": True, **predecir(entrada).model_dump()}
+
+
+def responder(mensajes, llm):
+    historial = [{"role": "system", "content": SISTEMA}] + [m.model_dump() for m in mensajes]
+    herramientas = [definir_tool()]
+    usada = None
+
+    for _ in range(MAX_VUELTAS):
+        respuesta = llm.completar(historial, herramientas)
+        llamadas = respuesta.get("tool_calls") or []
+        if not llamadas:
+            return ChatSalida(respuesta=respuesta.get("content") or "", herramienta=usada)
+
+        historial.append(respuesta)
+        for llamada in llamadas:
+            nombre = llamada["function"]["name"]
+            argumentos = llamada["function"]["arguments"]
+            resultado = ejecutar_tool(nombre, argumentos)
+            historial.append({"role": "tool", "tool_call_id": llamada["id"],
+                              "content": json.dumps(resultado, ensure_ascii=False)})
+            usada = HerramientaUsada(nombre=nombre, argumentos=leer_argumentos(argumentos),
+                                     resultado=resultado)
+
+    return ChatSalida(respuesta="No he podido completar el cálculo. Revisa los datos.", herramienta=usada)

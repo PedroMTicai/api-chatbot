@@ -13,6 +13,19 @@ VARIABLES = [
     "impagos_previos",
 ]
 
-# TODO: cargar el modelo joblib una sola vez, al importar el modulo
-# TODO: funcion decidir(probabilidad) -> "aprobar", "revisar" o "rechazar" (umbrales en el enunciado)
-# TODO: funcion predecir(entrada) -> PrediccionSalida, usando VARIABLES para ordenar los valores
+modelo = joblib.load(MODEL_PATH)
+
+
+def decidir(probabilidad):
+    if probabilidad < 0.2:
+        return "aprobar"
+    if probabilidad < 0.5:
+        return "revisar"
+    return "rechazar"
+
+
+def predecir(entrada):
+    datos = entrada.model_dump()
+    fila = [datos[v] for v in VARIABLES]
+    probabilidad = float(modelo.predict_proba([fila])[0][1])
+    return PrediccionSalida(probabilidad_impago=probabilidad, decision=decidir(probabilidad))
